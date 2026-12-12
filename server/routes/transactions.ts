@@ -129,6 +129,19 @@ router.put('/:id', async (req, res) => {
     } = req.body;
 
     if (
+      date !== undefined &&
+      !(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))
+    ) {
+      return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+    }
+    if (
+      description !== undefined &&
+      !(typeof description === 'string' && description.trim())
+    ) {
+      return res.status(400).json({ error: 'Description is required' });
+    }
+
+    if (
       recurringTransactionId !== undefined &&
       recurringTransactionId !== transaction.recurringTransactionId
     ) {

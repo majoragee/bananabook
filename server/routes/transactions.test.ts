@@ -154,6 +154,64 @@ describe('PUT /api/transactions/:id', () => {
     expect(saved.date).toBe('2026-01-07');
   });
 
+  it('rejects an empty or malformed date', async () => {
+    const account = await makeAccount();
+    const row = await makeTransaction(account.id);
+
+    for (const date of ['', '2026-1-5']) {
+      const res = await request(app)
+        .put(`/api/transactions/${row.id}`)
+        .send({ date });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Date must be YYYY-MM-DD');
+    }
+    const saved = await AppDataSource.getRepository(Transaction).findOneByOrFail({
+      id: row.id,
+    });
+    expect(saved.date).toBe(row.date);
+  });
+
+  it('rejects a blank description', async () => {
+    const account = await makeAccount();
+    const row = await makeTransaction(account.id);
+
+    const res = await request(app)
+      .put(`/api/transactions/${row.id}`)
+      .send({ description: '   ' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Description is required');
+    const saved = await AppDataSource.getRepository(Transaction).findOneByOrFail({
+      id: row.id,
+    });
+    expect(saved.description).toBe(row.description);
+  });
+
+  it('editing a pending row leaves the balance untouched', async () => {
+    const account = await makeAccount(1000);
+    const row = await makeTransaction(account.id, {
+      amount: 50,
+      reconciled: false,
+      reconciledDate: null,
+    });
+
+    const res = await request(app)
+      .put(`/api/transactions/${row.id}`)
+      .send({ amount: 80, description: 'Edited' });
+    expect(res.status).toBe(200);
+    expect(await balanceOf(account.id)).toBe(1000);
+  });
+
+  it('deleting a reconciled row recomputes the balance', async () => {
+    const account = await makeAccount(1000);
+    const row = await makeTransaction(account.id, { amount: 50 });
+    await request(app).put(`/api/transactions/${row.id}`).send({ amount: 50 });
+    expect(await balanceOf(account.id)).toBe(950);
+
+    const res = await request(app).delete(`/api/transactions/${row.id}`);
+    expect(res.status).toBe(204);
+    expect(await balanceOf(account.id)).toBe(1000);
+  });
+
   it('rejects changing type on a one-off', async () => {
     const account = await makeAccount();
     const row = await makeTransaction(account.id);

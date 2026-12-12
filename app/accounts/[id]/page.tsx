@@ -55,6 +55,8 @@ export default function AccountDetail() {
   const [editTxn, setEditTxn] = useState<Transaction | null>(null);
   const [adjustOneOff, setAdjustOneOff] = useState<ProjectionEntry | null>(null);
   const [projectionMonths, setProjectionMonths] = useState(12);
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [reconcileModal, setReconcileModal] = useState<{
     entry: ProjectionEntry;
     customAmount: string;
@@ -171,9 +173,16 @@ export default function AccountDetail() {
   async function handleCreateTransaction(values: OneOffValues) {
     try {
       await createTransaction({ accountId, ...values });
+      const horizon = new Date();
+      horizon.setMonth(horizon.getMonth() + projectionMonths);
+      const horizonStr = `${horizon.getFullYear()}-${String(horizon.getMonth() + 1).padStart(2, '0')}-${String(horizon.getDate()).padStart(2, '0')}`;
       setToast({
         kind: 'success',
-        msg: values.reconciled ? 'Transaction recorded.' : 'Added to the projection.',
+        msg: values.reconciled
+          ? 'Transaction recorded.'
+          : values.date > horizonStr
+            ? `Added. It will show once the projection range reaches ${formatDate(values.date)}.`
+            : 'Added to the projection.',
       });
       loadData();
     } catch (error) {
@@ -234,6 +243,9 @@ export default function AccountDetail() {
 
   async function handleInstantReconcile(entry: ProjectionEntry, e: React.MouseEvent) {
     e.stopPropagation(); // Prevent opening the modal
+    const key = `${entry.recurringTransactionId ?? ''}-${entry.date}-${entry.transactionId ?? ''}`;
+    if (rowBusy === key) return;
+    setRowBusy(key);
 
     try {
       if (entry.transactionId) {
@@ -251,11 +263,13 @@ export default function AccountDetail() {
     } catch (error) {
       console.error('Failed to reconcile transaction:', error);
       setToast({ kind: 'error', msg: "Couldn't reconcile the transaction — check your connection and try again." });
+    } finally {
+      setRowBusy(null);
     }
   }
 
   async function handleReconcileWithEdit() {
-    if (!reconcileModal) return;
+    if (!reconcileModal || reconcileBusy) return;
 
     const amount = parseFloat(reconcileModal.customAmount);
     if (isNaN(amount)) {
@@ -264,6 +278,7 @@ export default function AccountDetail() {
     }
 
     const { entry, updateRecurring } = reconcileModal;
+    setReconcileBusy(true);
     try {
       if (entry.transactionId) {
         await updateTransaction(entry.transactionId, { amount, reconciled: true });
@@ -284,11 +299,14 @@ export default function AccountDetail() {
     } catch (error) {
       console.error('Failed to reconcile transaction:', error);
       setToast({ kind: 'error', msg: "Couldn't reconcile the transaction — check your connection and try again." });
+      loadData();
+    } finally {
+      setReconcileBusy(false);
     }
   }
 
   async function handleUpdateAmountOnly() {
-    if (!reconcileModal) return;
+    if (!reconcileModal || reconcileBusy) return;
 
     const amount = parseFloat(reconcileModal.customAmount);
     if (isNaN(amount)) {
@@ -297,6 +315,7 @@ export default function AccountDetail() {
     }
 
     const { entry, updateRecurring } = reconcileModal;
+    setReconcileBusy(true);
     try {
       if (updateRecurring) {
         await updateRecurringTransaction(entry.recurringTransactionId!, { amount });
@@ -322,10 +341,15 @@ export default function AccountDetail() {
       } else {
         setToast({ kind: 'error', msg: "Couldn't update the estimate — check your connection and try again." });
       }
+      loadData();
+    } finally {
+      setReconcileBusy(false);
     }
   }
 
   async function handleResetToEstimate(transactionId: number) {
+    if (reconcileBusy) return;
+    setReconcileBusy(true);
     try {
       await deleteTransaction(transactionId);
       closeReconcileModal();
@@ -334,6 +358,8 @@ export default function AccountDetail() {
     } catch (error) {
       console.error('Failed to reset to the estimate:', error);
       setToast({ kind: 'error', msg: "Couldn't reset to the estimate — check your connection and try again." });
+    } finally {
+      setReconcileBusy(false);
     }
   }
 
@@ -761,8 +787,9 @@ export default function AccountDetail() {
                                 <button
                                   onClick={(e) => handleInstantReconcile(entry, e)}
                                   className="btn-pos w-8 h-8 rounded-md p-0 inline-flex items-center justify-center font-bold text-lg"
-                                  title="Quick reconcile with estimated amount"
-                                  aria-label={`Reconcile ${entry.description} at estimated amount`}
+                                  disabled={rowBusy !== null}
+                                  title={isScheduled(entry) ? 'Quick reconcile with estimated amount' : 'Reconcile'}
+                                  aria-label={isScheduled(entry) ? `Reconcile ${entry.description} at estimated amount` : `Reconcile ${entry.description}`}
                                 >
                                   ✓
                                 </button>
@@ -1214,6 +1241,7 @@ export default function AccountDetail() {
               {/* Primary: Confirm */}
               <button
                 onClick={handleReconcileWithEdit}
+                disabled={reconcileBusy}
                 className="btn btn-primary w-full"
               >
                 Confirm
@@ -1223,6 +1251,7 @@ export default function AccountDetail() {
               <div>
                 <button
                   onClick={handleUpdateAmountOnly}
+                  disabled={reconcileBusy}
                   className="btn btn-ghost w-full"
                 >
                   Save estimate only
@@ -1235,6 +1264,7 @@ export default function AccountDetail() {
               {reconcileModal.entry.transactionId && (
                 <button
                   onClick={() => handleResetToEstimate(reconcileModal.entry.transactionId!)}
+                  disabled={reconcileBusy}
                   className="btn btn-ghost w-full"
                 >
                   Reset to estimate
@@ -1373,8 +1403,9 @@ export default function AccountDetail() {
                 <div className="flex items-start gap-2">
                   <span aria-hidden="true" className="mt-1.5 h-2 w-2 rounded-full bg-warn shrink-0" />
                   <div>
-                    <span className="font-semibold text-warn">Updated —</span> Past unreconciled projections
-                    will be updated with the new values from this edit.
+                    <span className="font-semibold text-warn">Updated —</span> Estimated dates in the
+                    projection will use the new values. Dates with their own amount keep it, and recorded
+                    transactions are unchanged.
                   </div>
                 </div>
                 <div className="flex items-start gap-2">
@@ -1558,7 +1589,7 @@ export default function AccountDetail() {
             </h3>
             <p className="text-sm text-ink-soft mb-6">
               This will permanently delete &ldquo;{deleteConfirm.label}&rdquo;. This can&apos;t be undone.
-              {deleteConfirm.kind === 'recurring' && ' Transactions already recorded from it are kept.'}
+              {deleteConfirm.kind === 'recurring' && ' Transactions already recorded from it are kept, and dates you gave their own amount stay in the projection.'}
             </p>
             <div className="flex gap-3">
               <button onClick={confirmDelete} className="btn btn-danger flex-1">

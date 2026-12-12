@@ -5,7 +5,7 @@ import { formatDate } from '@/lib/utils';
 
 export type EditValues = { description: string; date: string; amount: number };
 
-type Action = { label: string; onSubmit: (v: EditValues) => void };
+type Action = { label: string; onSubmit: (v: EditValues) => void | Promise<void> };
 
 export default function EditTransactionModal({
   title,
@@ -28,6 +28,7 @@ export default function EditTransactionModal({
   const [date, setDate] = useState(initial.date);
   const [amount, setAmount] = useState(String(initial.amount));
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -37,7 +38,8 @@ export default function EditTransactionModal({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  function submit(action: Action) {
+  async function submit(action: Action) {
+    if (busy) return;
     const parsed = parseFloat(amount);
     if (Number.isNaN(parsed)) {
       setError('Enter a valid amount.');
@@ -47,8 +49,17 @@ export default function EditTransactionModal({
       setError('Enter a description.');
       return;
     }
+    if (!scheduled && date === '') {
+      setError('Please enter a date.');
+      return;
+    }
     setError(null);
-    action.onSubmit({ description, date, amount: parsed });
+    setBusy(true);
+    try {
+      await action.onSubmit({ description, date, amount: parsed });
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -77,6 +88,7 @@ export default function EditTransactionModal({
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
+                  required
                   className="field"
                 />
               </div>
@@ -86,6 +98,7 @@ export default function EditTransactionModal({
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
+                  required
                   className="field"
                 />
               </div>
@@ -112,11 +125,11 @@ export default function EditTransactionModal({
             )}
           </div>
 
-          <button onClick={() => submit(primary)} className="btn btn-primary w-full">
+          <button onClick={() => submit(primary)} disabled={busy} className="btn btn-primary w-full">
             {primary.label}
           </button>
           {secondary && (
-            <button onClick={() => submit(secondary)} className="btn btn-ghost w-full">
+            <button onClick={() => submit(secondary)} disabled={busy} className="btn btn-ghost w-full">
               {secondary.label}
             </button>
           )}
