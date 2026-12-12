@@ -213,7 +213,11 @@ export async function overrideOccurrence(data: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!response.ok) throw new Error('Failed to save amount for this date');
+  if (!response.ok) {
+    throw Object.assign(new Error('Failed to save amount for this date'), {
+      status: response.status,
+    });
+  }
   return response.json();
 }
 

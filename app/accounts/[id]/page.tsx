@@ -19,6 +19,7 @@ import {
   deleteTransaction,
   updateTransaction,
   reconcileTransaction,
+  overrideOccurrence,
   type Account,
   type RecurringTransaction,
   type Transaction,
@@ -50,7 +51,9 @@ export default function AccountDetail() {
   const [activeTab, setActiveTab] = useState<Tab>('projection');
   const [showRecurringForm, setShowRecurringForm] = useState(false);
   const [showTransactionForm, setShowTransactionForm] = useState(false);
+  const [showOneOffForm, setShowOneOffForm] = useState(false);
   const [editTxn, setEditTxn] = useState<Transaction | null>(null);
+  const [adjustOneOff, setAdjustOneOff] = useState<ProjectionEntry | null>(null);
   const [projectionMonths, setProjectionMonths] = useState(12);
   const [reconcileModal, setReconcileModal] = useState<{
     entry: ProjectionEntry;
@@ -220,16 +223,29 @@ export default function AccountDetail() {
     setReconcileModal(null);
   }
 
+  // Scheduled entries open the reconcile dialog; one-offs open the edit dialog.
+  function openAdjust(entry: ProjectionEntry) {
+    if (isScheduled(entry)) {
+      openReconcileModal(entry);
+    } else {
+      setAdjustOneOff(entry);
+    }
+  }
+
   async function handleInstantReconcile(entry: ProjectionEntry, e: React.MouseEvent) {
     e.stopPropagation(); // Prevent opening the modal
 
     try {
-      await reconcileTransaction({
-        recurringTransactionId: entry.recurringTransactionId!,
-        date: entry.date,
-        amount: entry.amount,
-        updateRecurringAmount: false,
-      });
+      if (entry.transactionId) {
+        await updateTransaction(entry.transactionId, { reconciled: true });
+      } else {
+        await reconcileTransaction({
+          recurringTransactionId: entry.recurringTransactionId!,
+          date: entry.date,
+          amount: entry.amount,
+          updateRecurringAmount: false,
+        });
+      }
       setToast({ kind: 'success', msg: 'Transaction reconciled.' });
       loadData();
     } catch (error) {
@@ -247,13 +263,21 @@ export default function AccountDetail() {
       return;
     }
 
+    const { entry, updateRecurring } = reconcileModal;
     try {
-      await reconcileTransaction({
-        recurringTransactionId: reconcileModal.entry.recurringTransactionId!,
-        date: reconcileModal.entry.date,
-        amount,
-        updateRecurringAmount: reconcileModal.updateRecurring,
-      });
+      if (entry.transactionId) {
+        await updateTransaction(entry.transactionId, { amount, reconciled: true });
+        if (updateRecurring) {
+          await updateRecurringTransaction(entry.recurringTransactionId!, { amount });
+        }
+      } else {
+        await reconcileTransaction({
+          recurringTransactionId: entry.recurringTransactionId!,
+          date: entry.date,
+          amount,
+          updateRecurringAmount: updateRecurring,
+        });
+      }
       closeReconcileModal();
       setToast({ kind: 'success', msg: 'Transaction reconciled.' });
       loadData();
@@ -272,17 +296,61 @@ export default function AccountDetail() {
       return;
     }
 
+    const { entry, updateRecurring } = reconcileModal;
     try {
-      // Update the recurring transaction without reconciling
-      await updateRecurringTransaction(reconcileModal.entry.recurringTransactionId!, {
-        amount,
-      });
+      if (updateRecurring) {
+        await updateRecurringTransaction(entry.recurringTransactionId!, { amount });
+        if (entry.transactionId) {
+          await updateTransaction(entry.transactionId, { amount });
+        }
+      } else if (entry.transactionId) {
+        await updateTransaction(entry.transactionId, { amount });
+      } else {
+        await overrideOccurrence({
+          recurringTransactionId: entry.recurringTransactionId!,
+          date: entry.date,
+          amount,
+        });
+      }
       closeReconcileModal();
-      setToast({ kind: 'success', msg: 'Estimate updated.' });
+      setToast({ kind: 'success', msg: updateRecurring ? 'Estimate updated.' : 'Saved for this date.' });
       loadData();
     } catch (error) {
       console.error('Failed to update amount:', error);
-      setToast({ kind: 'error', msg: "Couldn't update the estimate — check your connection and try again." });
+      if ((error as { status?: number }).status === 409) {
+        setToast({ kind: 'error', msg: 'That date is already reconciled — edit it from History.' });
+      } else {
+        setToast({ kind: 'error', msg: "Couldn't update the estimate — check your connection and try again." });
+      }
+    }
+  }
+
+  async function handleResetToEstimate(transactionId: number) {
+    try {
+      await deleteTransaction(transactionId);
+      closeReconcileModal();
+      setToast({ kind: 'success', msg: 'Reset to the estimate.' });
+      loadData();
+    } catch (error) {
+      console.error('Failed to reset to the estimate:', error);
+      setToast({ kind: 'error', msg: "Couldn't reset to the estimate — check your connection and try again." });
+    }
+  }
+
+  async function handleAdjustOneOff(entry: ProjectionEntry, v: EditValues, reconcile: boolean) {
+    try {
+      await updateTransaction(entry.transactionId!, {
+        amount: v.amount,
+        description: v.description,
+        date: v.date,
+        ...(reconcile ? { reconciled: true } : {}),
+      });
+      setAdjustOneOff(null);
+      setToast({ kind: 'success', msg: reconcile ? 'Transaction reconciled.' : 'Transaction updated.' });
+      loadData();
+    } catch (error) {
+      console.error('Failed to update transaction:', error);
+      setToast({ kind: 'error', msg: "Couldn't update the transaction — check your connection and try again." });
     }
   }
 
@@ -581,6 +649,12 @@ export default function AccountDetail() {
                     Tap <span className="text-pos font-bold">✓</span> to confirm a projected item at its estimated amount, or Adjust to enter what actually happened.
                   </p>
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setShowOneOffForm(!showOneOffForm)}
+                      className="btn btn-primary"
+                    >
+                      {showOneOffForm ? 'Cancel' : 'Add a one-off'}
+                    </button>
                     <label className="text-sm font-semibold text-ink">Show:</label>
                     <select
                       value={projectionMonths}
@@ -596,6 +670,18 @@ export default function AccountDetail() {
                     </select>
                   </div>
                 </div>
+
+                {showOneOffForm && (
+                  <div className="bg-surface-2 p-4 rounded-md mb-4">
+                    <OneOffForm
+                      defaultReconciled={false}
+                      onSubmit={async (values) => {
+                        await handleCreateTransaction(values);
+                        setShowOneOffForm(false);
+                      }}
+                    />
+                  </div>
+                )}
 
                 <div className="overflow-x-auto">
                   <table className="min-w-full divide-y divide-line">
@@ -630,33 +716,24 @@ export default function AccountDetail() {
                           >
                             <td
                               className="num px-4 py-3 text-sm text-ink-soft cursor-pointer whitespace-nowrap"
-                              onClick={() => {
-                                if (entry.recurringTransactionId) {
-                                  openReconcileModal(entry);
-                                }
-                              }}
+                              onClick={() => openAdjust(entry)}
                             >
                               {formatDate(entry.date)}
                             </td>
                             <td
                               className="px-4 py-3 text-sm text-ink cursor-pointer"
-                              onClick={() => {
-                                if (entry.recurringTransactionId) {
-                                  openReconcileModal(entry);
-                                }
-                              }}
+                              onClick={() => openAdjust(entry)}
                             >
-                              {entry.description}
+                              <div className="flex items-center gap-2">
+                                <span>{entry.description}</span>
+                                <OriginTag recurringTransactionId={entry.recurringTransactionId} />
+                              </div>
                             </td>
                             <td
                               className={`num px-4 py-3 text-sm text-right font-medium cursor-pointer whitespace-nowrap ${
                                 signedAmount(entry.type, entry.amount) >= 0 ? 'text-pos' : 'text-neg'
                               }`}
-                              onClick={() => {
-                                if (entry.recurringTransactionId) {
-                                  openReconcileModal(entry);
-                                }
-                              }}
+                              onClick={() => openAdjust(entry)}
                             >
                               {signedAmount(entry.type, entry.amount) >= 0 ? '+' : '−'}
                               {formatCurrency(Math.abs(entry.amount))}
@@ -665,21 +742,13 @@ export default function AccountDetail() {
                               className={`num px-4 py-3 text-sm text-right font-semibold cursor-pointer whitespace-nowrap ${
                                 entry.balance < 0 ? 'text-neg' : 'text-ink'
                               }`}
-                              onClick={() => {
-                                if (entry.recurringTransactionId) {
-                                  openReconcileModal(entry);
-                                }
-                              }}
+                              onClick={() => openAdjust(entry)}
                             >
                               {formatCurrency(entry.balance)}
                             </td>
                             <td
                               className="px-4 py-3 text-sm text-center cursor-pointer"
-                              onClick={() => {
-                                if (entry.recurringTransactionId) {
-                                  openReconcileModal(entry);
-                                }
-                              }}
+                              onClick={() => openAdjust(entry)}
                             >
                               {isPastDue ? (
                                 <span className="badge badge-warn">Past due</span>
@@ -688,28 +757,26 @@ export default function AccountDetail() {
                               )}
                             </td>
                             <td className="px-2 py-3 text-center">
-                              {entry.recurringTransactionId && (
-                                <div className="flex items-center justify-center gap-1">
-                                  <button
-                                    onClick={(e) => handleInstantReconcile(entry, e)}
-                                    className="btn-pos w-8 h-8 rounded-md p-0 inline-flex items-center justify-center font-bold text-lg"
-                                    title="Quick reconcile with estimated amount"
-                                    aria-label={`Reconcile ${entry.description} at estimated amount`}
-                                  >
-                                    ✓
-                                  </button>
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openReconcileModal(entry);
-                                    }}
-                                    className="btn btn-ghost text-xs px-2 py-1 h-8"
-                                    aria-label={`Adjust ${entry.description}`}
-                                  >
-                                    Adjust
-                                  </button>
-                                </div>
-                              )}
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  onClick={(e) => handleInstantReconcile(entry, e)}
+                                  className="btn-pos w-8 h-8 rounded-md p-0 inline-flex items-center justify-center font-bold text-lg"
+                                  title="Quick reconcile with estimated amount"
+                                  aria-label={`Reconcile ${entry.description} at estimated amount`}
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openAdjust(entry);
+                                  }}
+                                  className="btn btn-ghost text-xs px-2 py-1 h-8"
+                                  aria-label={`Adjust ${entry.description}`}
+                                >
+                                  Adjust
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1053,6 +1120,22 @@ export default function AccountDetail() {
         />
       )}
 
+      {adjustOneOff && (
+        <EditTransactionModal
+          key={adjustOneOff.transactionId}
+          title="Adjust one-off"
+          initial={{ description: adjustOneOff.description, date: adjustOneOff.date, amount: adjustOneOff.amount }}
+          scheduled={false}
+          primary={{ label: 'Confirm', onSubmit: (v) => handleAdjustOneOff(adjustOneOff, v, true) }}
+          secondary={{ label: 'Save', onSubmit: (v) => handleAdjustOneOff(adjustOneOff, v, false) }}
+          onDelete={() => {
+            setAdjustOneOff(null);
+            requestDeleteTransaction(adjustOneOff.transactionId!, adjustOneOff.description);
+          }}
+          onClose={() => setAdjustOneOff(null)}
+        />
+      )}
+
       {/* Reconciliation Modal */}
       {reconcileModal && (
         <div
@@ -1106,25 +1189,27 @@ export default function AccountDetail() {
                 />
               </div>
 
-              {/* Update Recurring Checkbox */}
-              <label className="flex items-start space-x-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={reconcileModal.updateRecurring}
-                  onChange={(e) =>
-                    setReconcileModal({ ...reconcileModal, updateRecurring: e.target.checked })
-                  }
-                  className="mt-1 h-5 w-5 accent-accent border-line-strong rounded cursor-pointer"
-                />
-                <div className="flex-1">
-                  <div className="text-sm font-semibold text-ink">
-                    Also update future occurrences
+              {/* Update Recurring Checkbox — not offered once the schedule is hidden */}
+              {recurring.some(r => r.id === reconcileModal.entry.recurringTransactionId) && (
+                <label className="flex items-start space-x-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reconcileModal.updateRecurring}
+                    onChange={(e) =>
+                      setReconcileModal({ ...reconcileModal, updateRecurring: e.target.checked })
+                    }
+                    className="mt-1 h-5 w-5 accent-accent border-line-strong rounded cursor-pointer"
+                  />
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold text-ink">
+                      Also update future occurrences
+                    </div>
+                    <div className="text-xs text-ink-mute">
+                      Updates the schedule&apos;s estimate. Dates with their own amount keep it.
+                    </div>
                   </div>
-                  <div className="text-xs text-ink-mute">
-                    Use this amount for all future projected transactions
-                  </div>
-                </div>
-              </label>
+                </label>
+              )}
 
               {/* Primary: Confirm */}
               <button
@@ -1146,6 +1231,15 @@ export default function AccountDetail() {
                   Updates the forecast without recording it as done.
                 </p>
               </div>
+
+              {reconcileModal.entry.transactionId && (
+                <button
+                  onClick={() => handleResetToEstimate(reconcileModal.entry.transactionId!)}
+                  className="btn btn-ghost w-full"
+                >
+                  Reset to estimate
+                </button>
+              )}
 
               {/* Cancel Button */}
               <button
