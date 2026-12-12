@@ -45,3 +45,8 @@ export function signedAmount(
 ): number {
   return type === 'expense' ? -Number(amount) : Number(amount);
 }
+
+/** True when a projection row or transaction is generated from a recurring schedule. */
+export function isScheduled(item: { recurringTransactionId?: number | null }): boolean {
+  return item.recurringTransactionId != null;
+}

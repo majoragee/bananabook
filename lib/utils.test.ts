@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { balanceAdjustmentAmount, signedAmount } from './utils';
+import { balanceAdjustmentAmount, isScheduled, signedAmount } from './utils';
 
 describe('balanceAdjustmentAmount', () => {
   it('is positive when the new balance is higher', () => {
@@ -28,5 +28,19 @@ describe('signedAmount', () => {
   it('keeps the sign an adjustment was stored with', () => {
     expect(signedAmount('adjustment', 25)).toBe(25);
     expect(signedAmount('adjustment', -25)).toBe(-25);
+  });
+});
+
+describe('isScheduled', () => {
+  it('is true when the item references a recurring transaction', () => {
+    expect(isScheduled({ recurringTransactionId: 3 })).toBe(true);
+  });
+
+  it('is false when the recurring reference is null', () => {
+    expect(isScheduled({ recurringTransactionId: null })).toBe(false);
+  });
+
+  it('is false when there is no recurring reference', () => {
+    expect(isScheduled({})).toBe(false);
   });
 });

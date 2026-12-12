@@ -203,6 +203,20 @@ export async function reconcileTransaction(data: {
   return response.json();
 }
 
+export async function overrideOccurrence(data: {
+  recurringTransactionId: number;
+  date: string;
+  amount: number;
+}): Promise<Transaction> {
+  const response = await fetch(`${API_BASE}/transactions/override`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) throw new Error('Failed to save amount for this date');
+  return response.json();
+}
+
 export async function updateTransaction(
   id: number,
   data: Partial<Transaction>
