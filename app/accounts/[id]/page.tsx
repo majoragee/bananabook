@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ThemeSwitch from '../../components/ThemeSwitch';
+import OriginTag from './OriginTag';
+import OneOffForm, { type OneOffValues } from './OneOffForm';
+import EditTransactionModal, { type EditValues } from './EditTransactionModal';
 import {
   getAccount,
   getRecurringTransactions,
@@ -14,6 +17,7 @@ import {
   updateRecurringTransaction,
   deleteRecurringTransaction,
   deleteTransaction,
+  updateTransaction,
   reconcileTransaction,
   type Account,
   type RecurringTransaction,
@@ -22,6 +26,7 @@ import {
 } from '@/lib/api';
 import {
   balanceAdjustmentAmount,
+  isScheduled,
   formatCurrency,
   formatDate,
   getTodayString,
@@ -44,7 +49,7 @@ export default function AccountDetail() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>('projection');
   const [showRecurringForm, setShowRecurringForm] = useState(false);
-  const [showTransactionForm, setShowTransactionForm] = useState(false);
+  const [editTxn, setEditTxn] = useState<Transaction | null>(null);
   const [projectionMonths, setProjectionMonths] = useState(12);
   const [reconcileModal, setReconcileModal] = useState<{
     entry: ProjectionEntry;
@@ -75,13 +80,6 @@ export default function AccountDetail() {
     frequency: 'monthly' as 'daily' | 'weekly' | 'bi-weekly' | 'monthly' | 'yearly',
     startDate: getTodayString(),
     endDate: '',
-  });
-
-  const [transactionForm, setTransactionForm] = useState({
-    description: '',
-    amount: '',
-    type: 'expense' as 'deposit' | 'expense' | 'adjustment',
-    date: getTodayString(),
   });
 
   useEffect(() => {
@@ -116,7 +114,7 @@ export default function AccountDetail() {
         await Promise.all([
           getAccount(accountId),
           getRecurringTransactions(accountId),
-          getTransactions(accountId),
+          getTransactions(accountId, true),
           getProjection(accountId, projectionMonths),
         ]);
 
@@ -166,29 +164,46 @@ export default function AccountDetail() {
     }
   }
 
-  async function handleCreateTransaction(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleCreateTransaction(values: OneOffValues) {
     try {
-      await createTransaction({
-        accountId,
-        description: transactionForm.description,
-        amount: parseFloat(transactionForm.amount),
-        type: transactionForm.type,
-        date: transactionForm.date,
-        reconciled: true,
+      await createTransaction({ accountId, ...values });
+      setToast({
+        kind: 'success',
+        msg: values.reconciled ? 'Transaction recorded.' : 'Added to the projection.',
       });
-      setTransactionForm({
-        description: '',
-        amount: '',
-        type: 'expense',
-        date: getTodayString(),
-      });
-      setShowTransactionForm(false);
-      setToast({ kind: 'success', msg: 'Transaction recorded.' });
       loadData();
     } catch (error) {
       console.error('Failed to create transaction:', error);
       setToast({ kind: 'error', msg: "Couldn't record the transaction — check your connection and try again." });
+      throw error;
+    }
+  }
+
+  async function handleSaveEdit(txn: Transaction, v: EditValues) {
+    try {
+      await updateTransaction(
+        txn.id,
+        isScheduled(txn)
+          ? { amount: v.amount }
+          : { amount: v.amount, description: v.description, date: v.date }
+      );
+      setEditTxn(null);
+      setToast({ kind: 'success', msg: 'Transaction updated.' });
+      loadData();
+    } catch (error) {
+      console.error('Failed to update transaction:', error);
+      setToast({ kind: 'error', msg: "Couldn't update the transaction — check your connection and try again." });
+    }
+  }
+
+  async function handleUnreconcile(id: number) {
+    try {
+      await updateTransaction(id, { reconciled: false });
+      setToast({ kind: 'success', msg: 'Moved back to the projection.' });
+      loadData();
+    } catch (error) {
+      console.error('Failed to unreconcile transaction:', error);
+      setToast({ kind: 'error', msg: "Couldn't move the transaction back — check your connection and try again." });
     }
   }
 
@@ -943,93 +958,10 @@ export default function AccountDetail() {
 
             {activeTab === 'transactions' && (
               <div>
-                <div className="mb-4 flex justify-end">
-                  <button
-                    onClick={() => setShowTransactionForm(!showTransactionForm)}
-                    className="btn btn-primary"
-                  >
-                    {showTransactionForm ? 'Cancel' : 'Record a Transaction'}
-                  </button>
+                <div className="mb-4">
+                  <OneOffForm defaultReconciled onSubmit={handleCreateTransaction} />
                 </div>
 
-                {showTransactionForm && (
-                  <div className="bg-surface-2 p-4 rounded-md mb-4">
-                    <form onSubmit={handleCreateTransaction} className="space-y-4">
-                      <div>
-                        <label className="label">
-                          Description
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={transactionForm.description}
-                          onChange={(e) =>
-                            setTransactionForm({ ...transactionForm, description: e.target.value })
-                          }
-                          className="field"
-                          placeholder="e.g., Emergency Car Repair"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="label">
-                            Amount
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            required
-                            value={transactionForm.amount}
-                            onChange={(e) =>
-                              setTransactionForm({ ...transactionForm, amount: e.target.value })
-                            }
-                            className="num field"
-                            placeholder="0.00"
-                          />
-                        </div>
-                        <div>
-                          <label className="label">
-                            Type
-                          </label>
-                          <select
-                            value={transactionForm.type}
-                            onChange={(e) =>
-                              setTransactionForm({
-                                ...transactionForm,
-                                type: e.target.value as 'deposit' | 'expense' | 'adjustment',
-                              })
-                            }
-                            className="field"
-                          >
-                            <option value="expense">Expense</option>
-                            <option value="deposit">Deposit</option>
-                            <option value="adjustment">Balance Adjustment</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="label">
-                          Date
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={transactionForm.date}
-                          onChange={(e) =>
-                            setTransactionForm({ ...transactionForm, date: e.target.value })
-                          }
-                          className="field"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className="btn btn-primary w-full"
-                      >
-                        Add Transaction
-                      </button>
-                    </form>
-                  </div>
-                )}
 
                 {transactions.length === 0 ? (
                   <div className="text-center py-8 text-ink-soft font-medium">
@@ -1041,7 +973,10 @@ export default function AccountDetail() {
                       <div key={txn.id} className="card p-4">
                         <div className="flex justify-between items-start">
                           <div className="flex-1">
-                            <h4 className="font-semibold text-ink">{txn.description}</h4>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-semibold text-ink">{txn.description}</h4>
+                              <OriginTag recurringTransactionId={txn.recurringTransactionId} />
+                            </div>
                             <div className="mt-2 space-y-1 text-sm text-ink-soft font-medium">
                               <div>
                                 Amount:{' '}
@@ -1059,12 +994,26 @@ export default function AccountDetail() {
                               )}
                             </div>
                           </div>
-                          <button
-                            onClick={() => requestDeleteTransaction(txn.id, txn.description)}
-                            className="btn-danger-quiet"
-                          >
-                            Delete
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => setEditTxn(txn)}
+                              className="btn btn-ghost text-sm"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleUnreconcile(txn.id)}
+                              className="btn btn-ghost text-sm"
+                            >
+                              Unreconcile
+                            </button>
+                            <button
+                              onClick={() => requestDeleteTransaction(txn.id, txn.description)}
+                              className="btn-danger-quiet"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1075,6 +1024,17 @@ export default function AccountDetail() {
           </div>
         </div>
       </main>
+
+      {editTxn && (
+        <EditTransactionModal
+          key={editTxn.id}
+          title="Edit transaction"
+          initial={{ description: editTxn.description, date: editTxn.date, amount: editTxn.amount }}
+          scheduled={isScheduled(editTxn)}
+          primary={{ label: 'Save', onSubmit: (v) => handleSaveEdit(editTxn, v) }}
+          onClose={() => setEditTxn(null)}
+        />
+      )}
 
       {/* Reconciliation Modal */}
       {reconcileModal && (
@@ -1487,6 +1447,7 @@ export default function AccountDetail() {
             </h3>
             <p className="text-sm text-ink-soft mb-6">
               This will permanently delete &ldquo;{deleteConfirm.label}&rdquo;. This can&apos;t be undone.
+              {deleteConfirm.kind === 'recurring' && ' Transactions already recorded from it are kept.'}
             </p>
             <div className="flex gap-3">
               <button onClick={confirmDelete} className="btn btn-danger flex-1">
