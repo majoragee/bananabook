@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  DeleteDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
@@ -43,6 +44,10 @@ export class RecurringTransaction {
 
   @UpdateDateColumn()
   updatedAt!: Date;
+
+  // Set when a schedule that transactions still reference is "deleted".
+  @DeleteDateColumn({ nullable: true })
+  deletedAt!: Date | null;
 
   @ManyToOne(() => Account, (account) => account.recurringTransactions, {
     onDelete: 'CASCADE',

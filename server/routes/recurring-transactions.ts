@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AppDataSource } from '../data-source';
 import { RecurringTransaction } from '../entities/RecurringTransaction';
+import { Transaction } from '../entities/Transaction';
 
 const router = Router();
 
@@ -121,6 +122,17 @@ router.put('/:id', async (req, res) => {
     if (active !== undefined) transaction.active = active;
 
     await repository.save(transaction);
+
+    // Pending rows follow the schedule's label and type; reconciled rows are history.
+    const propagated: { description?: string; type?: RecurringTransaction['type'] } = {};
+    if (description !== undefined) propagated.description = description;
+    if (type !== undefined) propagated.type = type;
+    if (Object.keys(propagated).length > 0) {
+      await AppDataSource.getRepository(Transaction).update(
+        { recurringTransactionId: transaction.id, reconciled: false },
+        propagated
+      );
+    }
     res.json(transaction);
   } catch (error) {
     console.error('Error updating recurring transaction:', error);
@@ -132,10 +144,22 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const repository = AppDataSource.getRepository(RecurringTransaction);
-    const result = await repository.delete(parseInt(req.params.id));
+    const id = parseInt(req.params.id);
+    const schedule = await repository.findOne({ where: { id } });
 
-    if (result.affected === 0) {
+    if (!schedule) {
       return res.status(404).json({ error: 'Recurring transaction not found' });
+    }
+
+    // Transactions are never deleted or changed by removing a schedule: if any
+    // reference it, hide it (soft delete); otherwise remove it for real.
+    const referenced = await AppDataSource.getRepository(Transaction).count({
+      where: { recurringTransactionId: id },
+    });
+    if (referenced === 0) {
+      await repository.delete(id);
+    } else {
+      await repository.softDelete(id);
     }
 
     res.status(204).send();
