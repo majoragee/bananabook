@@ -40,10 +40,10 @@
   },
   "dependencies": {
     "better-sqlite3": "^12.5.0",
-    "concurrently": "^9.2.1",
+    "concurrently": "^9.2.5",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "next": "^16.0.7",
+    "next": "^16.5.1",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "reflect-metadata": "^0.2.2",
@@ -60,7 +60,7 @@
     "@types/react-dom": "^19",
     "@types/supertest": "^7.2.1",
     "eslint": "^9",
-    "eslint-config-next": "^16.0.7",
+    "eslint-config-next": "^16.5.1",
     "supertest": "^7.2.2",
     "tailwindcss": "^4",
     "vitest": "^4.1.10"
