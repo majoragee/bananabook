@@ -65,6 +65,12 @@ router.post('/', async (req, res) => {
       recurringTransactionId,
     } = req.body;
 
+    if (recurringTransactionId != null) {
+      return res
+        .status(400)
+        .json({ error: 'Use /reconcile or /override for scheduled items' });
+    }
+
     if (
       !accountId ||
       !description ||
@@ -83,7 +89,7 @@ router.post('/', async (req, res) => {
       date,
       reconciled: reconciled || false,
       reconciledDate: reconciled ? date : null,
-      recurringTransactionId: recurringTransactionId || null,
+      recurringTransactionId: null,
     });
 
     await transactionRepository.save(transaction);
@@ -122,22 +128,40 @@ router.put('/:id', async (req, res) => {
       recurringTransactionId,
     } = req.body;
 
+    if (
+      recurringTransactionId !== undefined &&
+      recurringTransactionId !== transaction.recurringTransactionId
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'Cannot change the schedule link of a transaction' });
+    }
+    if (type !== undefined && type !== transaction.type) {
+      return res.status(400).json({ error: 'Cannot change the type' });
+    }
+    if (transaction.recurringTransactionId != null) {
+      if (description !== undefined && description !== transaction.description) {
+        return res
+          .status(400)
+          .json({ error: 'Cannot change the description of a scheduled item' });
+      }
+      if (date !== undefined && date !== transaction.date) {
+        return res
+          .status(400)
+          .json({ error: 'Cannot change the date of a scheduled item' });
+      }
+    }
+
     if (description !== undefined) transaction.description = description;
     if (amount !== undefined) transaction.amount = amount;
-    if (type !== undefined) transaction.type = type;
     if (date !== undefined) transaction.date = date;
-    if (reconciled !== undefined) {
-      transaction.reconciled = reconciled;
-      transaction.reconciledDate = reconciled ? (date || transaction.date) : null;
-    }
-    if (recurringTransactionId !== undefined) {
-      transaction.recurringTransactionId = recurringTransactionId;
-    }
+    if (reconciled !== undefined) transaction.reconciled = reconciled;
+    transaction.reconciledDate = transaction.reconciled ? transaction.date : null;
 
     await repository.save(transaction);
 
-    // Update account balance if reconciliation status changed
-    if (wasReconciled !== transaction.reconciled) {
+    // Recompute if the row counted toward the balance before or after the edit
+    if (wasReconciled || transaction.reconciled) {
       await updateAccountBalance(transaction.accountId);
     }
 
@@ -175,17 +199,28 @@ router.post('/reconcile', async (req, res) => {
 
     const amount = customAmount !== undefined ? customAmount : recurringTransaction.amount;
 
-    // Create the reconciled transaction
-    const transaction = transactionRepository.create({
-      accountId: recurringTransaction.accountId,
-      description: recurringTransaction.description,
-      amount,
-      type: recurringTransaction.type,
-      date,
-      reconciled: true,
-      reconciledDate: date,
-      recurringTransactionId,
+    // At most one row per (schedule, date): update it if present, else insert
+    let transaction = await transactionRepository.findOne({
+      where: { recurringTransactionId, date },
     });
+    const existed = transaction !== null;
+
+    if (transaction) {
+      if (customAmount !== undefined) transaction.amount = customAmount;
+      transaction.reconciled = true;
+      transaction.reconciledDate = date;
+    } else {
+      transaction = transactionRepository.create({
+        accountId: recurringTransaction.accountId,
+        description: recurringTransaction.description,
+        amount,
+        type: recurringTransaction.type,
+        date,
+        reconciled: true,
+        reconciledDate: date,
+        recurringTransactionId,
+      });
+    }
 
     await transactionRepository.save(transaction);
 
@@ -198,10 +233,63 @@ router.post('/reconcile', async (req, res) => {
     // Update account balance
     await updateAccountBalance(recurringTransaction.accountId);
 
-    res.status(201).json(transaction);
+    res.status(existed ? 200 : 201).json(transaction);
   } catch (error) {
     console.error('Error reconciling transaction:', error);
     res.status(500).json({ error: 'Failed to reconcile transaction' });
+  }
+});
+
+// Set a per-date amount override on a scheduled item (creates a pending row)
+router.post('/override', async (req, res) => {
+  try {
+    const transactionRepository = AppDataSource.getRepository(Transaction);
+    const recurringRepository = AppDataSource.getRepository(RecurringTransaction);
+
+    const { recurringTransactionId, date, amount } = req.body;
+
+    if (!recurringTransactionId || !date || amount === undefined) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    const recurringTransaction = await recurringRepository.findOne({
+      where: { id: recurringTransactionId },
+    });
+
+    if (!recurringTransaction) {
+      return res.status(404).json({ error: 'Recurring transaction not found' });
+    }
+
+    let transaction = await transactionRepository.findOne({
+      where: { recurringTransactionId, date },
+    });
+
+    if (transaction?.reconciled) {
+      return res.status(409).json({ error: 'That date is already reconciled' });
+    }
+
+    const existed = transaction !== null;
+    if (transaction) {
+      transaction.amount = amount;
+    } else {
+      transaction = transactionRepository.create({
+        accountId: recurringTransaction.accountId,
+        description: recurringTransaction.description,
+        amount,
+        type: recurringTransaction.type,
+        date,
+        reconciled: false,
+        reconciledDate: null,
+        recurringTransactionId,
+      });
+    }
+
+    await transactionRepository.save(transaction);
+
+    res.status(existed ? 200 : 201).json(transaction);
+  } catch (error) {
+    console.error('Error overriding transaction:', error);
+    res.status(500).json({ error: 'Failed to override transaction' });
   }
 });
 
@@ -249,7 +337,7 @@ async function updateAccountBalance(accountId: number) {
     where: { accountId, reconciled: true },
   });
 
-  let balance = account.startingBalance;
+  let balance = Number(account.startingBalance);
 
   for (const transaction of transactions) {
     if (transaction.type === 'deposit') {
