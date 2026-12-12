@@ -10,7 +10,7 @@ const dataDir = path.join(os.tmpdir(), `bananabook-test-${process.pid}`);
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['server/**/*.test.ts'],
+    include: ['server/**/*.test.ts', 'lib/**/*.test.ts'],
     env: { DATA_DIR: dataDir, NODE_ENV: 'test' },
     // TypeORM entities use decorators and shared connection state.
     fileParallelism: false,

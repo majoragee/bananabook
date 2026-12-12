@@ -29,3 +29,19 @@ export function addMonths(date: Date, months: number): Date {
   result.setMonth(result.getMonth() + months);
   return result;
 }
+
+/**
+ * The amount to store on an adjustment transaction that moves `current` to `target`.
+ * Adjustments are signed: the server adds them to the balance as-is.
+ */
+export function balanceAdjustmentAmount(current: number, target: number): number {
+  return Math.round((target - current) * 100) / 100;
+}
+
+/** How a transaction changes the balance: deposits add, expenses subtract, adjustments carry their own sign. */
+export function signedAmount(
+  type: 'deposit' | 'expense' | 'adjustment',
+  amount: number
+): number {
+  return type === 'expense' ? -Number(amount) : Number(amount);
+}

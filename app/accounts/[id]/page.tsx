@@ -20,7 +20,13 @@ import {
   type Transaction,
   type ProjectionEntry,
 } from '@/lib/api';
-import { formatCurrency, formatDate, getTodayString } from '@/lib/utils';
+import {
+  balanceAdjustmentAmount,
+  formatCurrency,
+  formatDate,
+  getTodayString,
+  signedAmount,
+} from '@/lib/utils';
 
 type Tab = 'projection' | 'recurring' | 'transactions';
 type Toast = { kind: 'error' | 'success'; msg: string };
@@ -358,7 +364,7 @@ export default function AccountDetail() {
       return;
     }
 
-    const difference = newBalance - balanceAdjustModal.currentBalance;
+    const difference = balanceAdjustmentAmount(balanceAdjustModal.currentBalance, newBalance);
 
     if (difference === 0) {
       setToast({ kind: 'success', msg: 'Balance is already correct — nothing to adjust.' });
@@ -371,7 +377,7 @@ export default function AccountDetail() {
       await createTransaction({
         accountId,
         description: `Balance adjustment to ${formatCurrency(newBalance)}`,
-        amount: Math.abs(difference),
+        amount: difference,
         type: 'adjustment',
         date: getTodayString(),
         reconciled: true,
@@ -628,7 +634,7 @@ export default function AccountDetail() {
                             </td>
                             <td
                               className={`num px-4 py-3 text-sm text-right font-medium cursor-pointer whitespace-nowrap ${
-                                entry.type === 'deposit' ? 'text-pos' : 'text-neg'
+                                signedAmount(entry.type, entry.amount) >= 0 ? 'text-pos' : 'text-neg'
                               }`}
                               onClick={() => {
                                 if (entry.recurringTransactionId) {
@@ -636,8 +642,8 @@ export default function AccountDetail() {
                                 }
                               }}
                             >
-                              {entry.type === 'deposit' ? '+' : '−'}
-                              {formatCurrency(entry.amount)}
+                              {signedAmount(entry.type, entry.amount) >= 0 ? '+' : '−'}
+                              {formatCurrency(Math.abs(entry.amount))}
                             </td>
                             <td
                               className={`num px-4 py-3 text-sm text-right font-semibold cursor-pointer whitespace-nowrap ${
@@ -902,10 +908,10 @@ export default function AccountDetail() {
                               <div>
                                 Amount:{' '}
                                 <span className={`num font-semibold ${
-                                  item.type === 'deposit' ? 'text-pos' : 'text-neg'
+                                  signedAmount(item.type, item.amount) >= 0 ? 'text-pos' : 'text-neg'
                                 }`}>
-                                  {item.type === 'deposit' ? '+' : '−'}
-                                  {formatCurrency(item.amount)}
+                                  {signedAmount(item.type, item.amount) >= 0 ? '+' : '−'}
+                                  {formatCurrency(Math.abs(item.amount))}
                                 </span>
                               </div>
                               <div>Frequency: <span className="capitalize">{item.frequency}</span></div>
@@ -1040,10 +1046,10 @@ export default function AccountDetail() {
                               <div>
                                 Amount:{' '}
                                 <span className={`num font-semibold ${
-                                  txn.type === 'deposit' ? 'text-pos' : 'text-neg'
+                                  signedAmount(txn.type, txn.amount) >= 0 ? 'text-pos' : 'text-neg'
                                 }`}>
-                                  {txn.type === 'deposit' ? '+' : '−'}
-                                  {formatCurrency(txn.amount)}
+                                  {signedAmount(txn.type, txn.amount) >= 0 ? '+' : '−'}
+                                  {formatCurrency(Math.abs(txn.amount))}
                                 </span>
                               </div>
                               <div>Date: <span className="num">{formatDate(txn.date)}</span></div>
@@ -1093,10 +1099,10 @@ export default function AccountDetail() {
                 {formatDate(reconcileModal.entry.date)}
               </div>
               <div className={`num text-lg font-semibold mt-2 ${
-                reconcileModal.entry.type === 'deposit' ? 'text-pos' : 'text-neg'
+                signedAmount(reconcileModal.entry.type, reconcileModal.entry.amount) >= 0 ? 'text-pos' : 'text-neg'
               }`}>
-                Estimated: {reconcileModal.entry.type === 'deposit' ? '+' : '−'}
-                {formatCurrency(reconcileModal.entry.amount)}
+                Estimated: {signedAmount(reconcileModal.entry.type, reconcileModal.entry.amount) >= 0 ? '+' : '−'}
+                {formatCurrency(Math.abs(reconcileModal.entry.amount))}
               </div>
             </div>
 
