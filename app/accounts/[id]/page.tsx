@@ -49,6 +49,7 @@ export default function AccountDetail() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>('projection');
   const [showRecurringForm, setShowRecurringForm] = useState(false);
+  const [showTransactionForm, setShowTransactionForm] = useState(false);
   const [editTxn, setEditTxn] = useState<Transaction | null>(null);
   const [projectionMonths, setProjectionMonths] = useState(12);
   const [reconcileModal, setReconcileModal] = useState<{
@@ -958,10 +959,26 @@ export default function AccountDetail() {
 
             {activeTab === 'transactions' && (
               <div>
-                <div className="mb-4">
-                  <OneOffForm defaultReconciled onSubmit={handleCreateTransaction} />
+                <div className="mb-4 flex justify-end">
+                  <button
+                    onClick={() => setShowTransactionForm(!showTransactionForm)}
+                    className="btn btn-primary"
+                  >
+                    {showTransactionForm ? 'Cancel' : 'Record a Transaction'}
+                  </button>
                 </div>
 
+                {showTransactionForm && (
+                  <div className="bg-surface-2 p-4 rounded-md mb-4">
+                    <OneOffForm
+                      defaultReconciled
+                      onSubmit={async (values) => {
+                        await handleCreateTransaction(values);
+                        setShowTransactionForm(false);
+                      }}
+                    />
+                  </div>
+                )}
 
                 {transactions.length === 0 ? (
                   <div className="text-center py-8 text-ink-soft font-medium">
