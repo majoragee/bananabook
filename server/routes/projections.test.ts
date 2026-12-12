@@ -61,6 +61,8 @@ async function project(accountId: number, months = 12) {
     amount: number;
     balance: number;
     isReconciled: boolean;
+    transactionId?: number;
+    recurringTransactionId?: number;
   }>;
 }
 
@@ -331,12 +333,10 @@ describe('the reconcile loop', () => {
     ]);
   });
 
-  it('ignores unreconciled transactions', async () => {
-    const account = await makeAccount(1000);
+  async function saveTxn(overrides: Partial<Transaction>) {
     const repo = AppDataSource.getRepository(Transaction);
-    await repo.save(
+    return repo.save(
       repo.create({
-        accountId: account.id,
         description: 'Pending',
         amount: 50,
         type: 'expense',
@@ -344,10 +344,42 @@ describe('the reconcile loop', () => {
         reconciled: false,
         reconciledDate: null,
         recurringTransactionId: null,
+        ...overrides,
       })
     );
+  }
 
-    expect(await project(account.id, 2)).toEqual([]);
+  it('includes a pending one-off and counts it in the running balance', async () => {
+    const account = await makeAccount(1000);
+    await saveTxn({ accountId: account.id });
+    const entries = await project(account.id, 2);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].isReconciled).toBe(false);
+    expect(entries[0].balance).toBeCloseTo(950, 2);
+  });
+
+  it('uses a pending linked row instead of the estimate for its date', async () => {
+    const account = await makeAccount(1000);
+    const r = await makeRecurring(account.id, { description: 'Electric', amount: 180, startDate: '2026-01-05' });
+    await saveTxn({ accountId: account.id, description: 'Electric', amount: 140, recurringTransactionId: r.id });
+    const jan5 = (await project(account.id, 2)).filter((e) => e.date === '2026-01-05');
+    expect(jan5).toHaveLength(1);
+    expect(jan5[0].isReconciled).toBe(false);
+    expect(jan5[0].amount).toBeCloseTo(140, 2);
+  });
+
+  it('keeps a pending linked row whose date is no longer on the schedule', async () => {
+    const account = await makeAccount(1000);
+    const r = await makeRecurring(account.id, { description: 'Electric', startDate: '2026-01-05' });
+    await saveTxn({ accountId: account.id, description: 'Electric', date: '2026-01-07', recurringTransactionId: r.id });
+    expect(datesFor(await project(account.id, 1), 'Electric')).toContain('2026-01-07');
+  });
+
+  it('leaves out pending rows past the horizon until the range covers them', async () => {
+    const account = await makeAccount(1000);
+    await saveTxn({ accountId: account.id, date: '2026-06-01' });
+    expect(await project(account.id, 1)).toEqual([]);
+    expect(datesFor(await project(account.id, 12), 'Pending')).toEqual(['2026-06-01']);
   });
 });
 

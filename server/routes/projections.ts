@@ -68,9 +68,9 @@ async function calculateProjection(
     where: { accountId, active: true },
   });
 
-  // Get all reconciled transactions
-  const reconciledTransactions = await transactionRepository.find({
-    where: { accountId, reconciled: true },
+  // Get all transactions (reconciled and pending)
+  const transactions = await transactionRepository.find({
+    where: { accountId },
     order: { date: 'ASC' },
   });
 
@@ -84,15 +84,18 @@ async function calculateProjection(
 
   const entries: ProjectionEntry[] = [];
 
-  // Add all reconciled transactions
-  for (const transaction of reconciledTransactions) {
+  // Add all reconciled transactions, plus pending ones within the horizon
+  for (const transaction of transactions) {
+    if (!transaction.reconciled && parseDate(transaction.date) > endDate) {
+      continue;
+    }
     entries.push({
       date: transaction.date,
       description: transaction.description,
       amount: Number(transaction.amount),
       type: transaction.type,
       balance: 0, // Will be calculated later
-      isReconciled: true,
+      isReconciled: transaction.reconciled,
       transactionId: transaction.id,
       recurringTransactionId: transaction.recurringTransactionId || undefined,
     });
@@ -105,7 +108,7 @@ async function calculateProjection(
       recurring,
       startDate,
       endDate,
-      reconciledTransactions
+      transactions
     );
     entries.push(...projectedEntries);
   }
@@ -134,15 +137,15 @@ function generateRecurringEntries(
   recurring: RecurringTransaction,
   startDate: Date,
   endDate: Date,
-  reconciledTransactions: Transaction[]
+  linkedTransactions: Transaction[]
 ): ProjectionEntry[] {
   const entries: ProjectionEntry[] = [];
   const recurringStart = parseDate(recurring.startDate);
   const recurringEnd = recurring.endDate ? parseDate(recurring.endDate) : null;
 
-  // Find already reconciled instances of this recurring transaction
-  const reconciledDates = new Set(
-    reconciledTransactions
+  // Dates already covered by a transaction (reconciled or pending) for this recurring transaction
+  const coveredDates = new Set(
+    linkedTransactions
       .filter((t) => t.recurringTransactionId === recurring.id)
       .map((t) => t.date)
   );
@@ -160,8 +163,8 @@ function generateRecurringEntries(
 
     const dateString = formatDate(currentDate);
 
-    // Only add if not already reconciled
-    if (!reconciledDates.has(dateString)) {
+    // Only add if no transaction covers this date
+    if (!coveredDates.has(dateString)) {
       entries.push({
         date: dateString,
         description: recurring.description,
